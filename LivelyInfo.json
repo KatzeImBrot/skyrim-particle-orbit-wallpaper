@@ -1,0 +1,10 @@
+{
+  "AppVersion": "1.0.0.0",
+  "Title": "Skyrim Particle Orbit",
+  "Thumbnail": "thumbnail.png",
+  "Desc": "Particle Simulation with Skyrim theme, reacts with system audio & cursor.",
+  "Type": 1,
+  "FileName": "index.html",
+  "Arguments": "--audio",
+  "IsAbsolutePath": false
+}
