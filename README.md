@@ -26,10 +26,9 @@ A custom [Lively Wallpaper](https://www.rocksdanister.com/lively/) featuring an 
 ### Lively Wallpaper
 
 1. Install [Lively Wallpaper](https://www.rocksdanister.com/lively/).
-2. In Lively, choose **Add Wallpaper**.
-3. Select `index.html` from this repository.
-4. Set the wallpaper type to an HTML or web wallpaper if prompted.
-5. Enable **Audio** support so the particle effect can react to your system audio.
+2. Download the files as a zip folder
+3. In Lively, choose **Add Wallpaper**.
+4. Select the zip folder
 
 The `LivelyInfo.json` file provides the wallpaper metadata and tells Lively to load `index.html` with audio support.
 
