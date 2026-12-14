@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: #000;
+    }
+
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const logo = new Image();
+    logo.src = 'the-elder-scrolls-v-skyrim-icon-light.png';
+
+    let w = 0;
+    let h = 0;
+    let instrumentalTarget = 0;
+    let instrumentalLevel = 0;
+    let vocalTarget = 0;
+    let vocalLevel = 0;
+    let previousInstrumentalRms = 0;
+    let previousBassRms = 0;
+    let previousVocalRms = 0;
+    let instrumentalImpulse = 0;
+    let instrumentalBeat = 0;
+    let vocalImpulse = 0;
+    let lastAudioUpdate = 0;
+    let lastFrame = 0;
+    
+    let tiltX = 0;
+    let tiltY = 0;
+    let targetTiltX = 0;
+    let targetTiltY = 0;
+    let pointerX = 0;
+    let pointerY = 0;
+    let pointerActive = false;
+    let accentHex = '#5bbbff';
+    let audioSensitivity = 1.0;
+    let mouseForce = 1.6;
+
+    // Pre-render a soft glow sprite so particles don't trigger per-particle shadowBlur every frame
+    const glowSprite = document.createElement('canvas');
+    glowSprite.width = 32;
+    glowSprite.height = 32;
+    const gctx = glowSprite.getContext('2d');
+
+    function rebuildGlowSprite(hex) {
+      const grad = gctx.createRadialGradient(16, 16, 1, 16, 16, 16);
+      grad.addColorStop(0, hex);
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      gctx.clearRect(0, 0, 32, 32);
+      gctx.fillStyle = grad;
+      gctx.fillRect(0, 0, 32, 32);
+    }
+    rebuildGlowSprite(accentHex);
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    window.addEventListener('resize', resize);
+    resize();
+
+    window.addEventListener('pointermove', (e) => {
+      const tiltStrength = 0.04; 
+      const pointerOffsetX = e.clientX / Math.max(1, w) - 0.5;
+      const pointerOffsetY = e.clientY / Math.max(1, h) - 0.5;
+      targetTiltX = -pointerOffsetY * tiltStrength;
+      targetTiltY = -pointerOffsetX * tiltStrength;
+      pointerX = e.clientX;
+      pointerY = e.clientY;
+      pointerActive = true;
+    });
+    window.addEventListener('pointerleave', () => {
+      pointerActive = false;
+      targetTiltX = 0;
+      targetTiltY = 0;
+    });
+
+    // Lively supplies a spectrum, not isolated stems; these ranges are only vocal/instrument proxies.
+    function measureAudioBands(audioArray, start, end) {
+      const firstBand = Math.min(start, audioArray.length);
+      const lastBand = Math.min(end, audioArray.length);
+      let energySquared = 0;
+      for (let i = firstBand; i < lastBand; i++) {
+        const band = Math.max(0, Math.min(1, Number(audioArray[i]) || 0));
+        energySquared += band * band;
+      }
+      const count = lastBand - firstBand;
+      return { rms: count ? Math.sqrt(energySquared / count) : 0, count };
+    }
+
+    function livelyAudioListener(audioArray) {
+      if (!audioArray || audioArray.length === 0) {
+        instrumentalTarget = 0;
+        vocalTarget = 0;
+        previousInstrumentalRms = 0;
+        previousBassRms = 0;
+        previousVocalRms = 0;
+        lastAudioUpdate = performance.now();
+        return;
+      }
+
+      const bass = measureAudioBands(audioArray, 0, 16);
+      const vocal = measureAudioBands(audioArray, 16, 48);
+      const treble = measureAudioBands(audioArray, 48, 80);
+      const instrumentalCount = bass.count + treble.count;
+      const instrumentalRms = instrumentalCount
+        ? Math.sqrt((bass.rms * bass.rms * bass.count + treble.rms * treble.rms * treble.count) / instrumentalCount)
+        : 0;
+      const bassRms = bass.rms;
+      const vocalRms = vocal.rms;
+      const instrumentalChange = instrumentalRms - previousInstrumentalRms;
+      const bassChange = bassRms - previousBassRms;
+      const vocalChange = vocalRms - previousVocalRms;
+      if (lastAudioUpdate && Math.abs(instrumentalChange) > 0.012) {
+        instrumentalImpulse = Math.max(-1, Math.min(1, instrumentalChange * 12));
+      }
+      if (lastAudioUpdate && bassChange > 0.018) {
+        instrumentalBeat = Math.max(instrumentalBeat, Math.min(1, (bassChange - 0.018) * 18));
+      }
+      if (lastAudioUpdate && Math.abs(vocalChange) > 0.008) {
+        vocalImpulse = Math.max(vocalImpulse, Math.min(1, Math.abs(vocalChange) * 12));
+      }
+      instrumentalTarget = Math.max(0, Math.min(1, (instrumentalRms - 0.01) * 6 * audioSensitivity));
+      vocalTarget = Math.max(0, Math.min(1, (vocalRms - 0.01) * 6 * audioSensitivity));
+      previousInstrumentalRms = instrumentalRms;
+      previousBassRms = bassRms;
+      previousVocalRms = vocalRms;
+      lastAudioUpdate = performance.now();
+    }
+
+    function createParticle(i) {
+      const angle = Math.random() * Math.PI * 2;
+      const minOrbit = 0.55;
+      const maxOrbit = 1.85;
+      const orbit = Math.sqrt(minOrbit * minOrbit + Math.random() * (maxOrbit * maxOrbit - minOrbit * minOrbit));
+      const radius = Math.min(w, h) * 0.34 * orbit;
+      const centerX = w / 2;
+      const centerY = h / 2;
+      return {
+        x: centerX + Math.cos(angle) * radius,
+        y: centerY + Math.sin(angle) * radius * 0.72,
+        vx: 0,
+        vy: 0,
+        angle,
+        orbit,
+        speed: (0.06 + Math.random() * 0.16) * (i % 2 ? 1 : -1),
+        size: 0.7 + Math.random() * 1.8,
+        phase: Math.random() * Math.PI * 2
+      };
+    }
+
+    let particles = Array.from({ length: 150 }, (_, i) => createParticle(i));
+
+    function setParticleCount(count) {
+      const target = Math.max(10, Math.min(500, Number(count) || 150));
+      while (particles.length < target) {
+        particles.push(createParticle(particles.length));
+      }
+      if (particles.length > target) {
+        particles.length = target;
+      }
+    }
+
+    function livelyPropertyListener(name, val) {
+      if (name === 'glowColor') {
+        accentHex = val || '#5bbbff';
+        rebuildGlowSprite(accentHex);
+      } else if (name === 'particleCount') {
+        setParticleCount(val);
+      } else if (name === 'audioSensitivity') {
+        audioSensitivity = Number(val) || 1.0;
+      } else if (name === 'mouseForce') {
+        mouseForce = Math.max(0.5, Math.min(5, Number(val) || 1.6));
+      }
+    }
+
+    window.livelyAudioListener = livelyAudioListener;
+    window.livelyPropertyListener = livelyPropertyListener;
+
+    function draw(timestamp) {
+      const delta = Math.min((timestamp - (lastFrame || timestamp)) / 1000, 0.05);
+      lastFrame = timestamp;
+
+      const audioIsCurrent = performance.now() - lastAudioUpdate <= 1000;
+      const instrumentTarget = audioIsCurrent ? instrumentalTarget : 0;
+      const singerTarget = audioIsCurrent ? vocalTarget : 0;
+      const instrumentSmoothing = 1 - Math.exp(-delta * (instrumentTarget > instrumentalLevel ? 20 : 10));
+      const vocalSmoothing = 1 - Math.exp(-delta * (singerTarget > vocalLevel ? 16 : 8));
+      instrumentalLevel += (instrumentTarget - instrumentalLevel) * instrumentSmoothing;
+      vocalLevel += (singerTarget - vocalLevel) * vocalSmoothing;
+      instrumentalImpulse *= Math.exp(-delta * 7);
+      instrumentalBeat *= Math.exp(-delta * 6);
+      vocalImpulse *= Math.exp(-delta * 5);
+      const tiltSmoothing = 1 - Math.exp(-delta * 5);
+      tiltX += (targetTiltX - tiltX) * tiltSmoothing;
+      tiltY += (targetTiltY - tiltY) * tiltSmoothing;
+
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, w, h);
+
+      const centerX = w / 2;
+      const centerY = h / 2;
+      const baseRadius = Math.min(w, h) * 0.34;
+      const time = timestamp / 1000;
+
+      for (let i = 0; i < particles.length; i++) {
+        const particle = particles[i];
+        particle.angle += particle.speed * delta * (1 + instrumentalLevel * 0.8 + instrumentalBeat * 1.5);
+        const wobble = Math.sin(time * 0.8 + particle.phase) * 12;
+        const radius = baseRadius * particle.orbit + instrumentalLevel * Math.min(w, h) * 0.012 + wobble;
+        const orbitX = Math.cos(particle.angle) * radius;
+        const orbitY = Math.sin(particle.angle) * radius * 0.72;
+        const homeX = centerX + orbitX + tiltX * orbitY;
+        const homeY = centerY + orbitY + tiltY * orbitX;
+
+        let ax = (homeX - particle.x) * 5 - particle.vx * 2.8;
+        let ay = (homeY - particle.y) * 5 - particle.vy * 2.8;
+
+        const radialX = particle.x - centerX;
+        const radialY = particle.y - centerY;
+        const radialDistance = Math.max(1, Math.hypot(radialX, radialY));
+        const audioPush = instrumentalLevel * 45 + instrumentalImpulse * 360 + instrumentalBeat * 600;
+        const audioSwirl = instrumentalLevel * 18 + instrumentalBeat * 220;
+        ax += (radialX / radialDistance) * audioPush - (radialY / radialDistance) * audioSwirl;
+        ay += (radialY / radialDistance) * audioPush + (radialX / radialDistance) * audioSwirl;
+
+        if (pointerActive) {
+          const dx = particle.x - pointerX;
+          const dy = particle.y - pointerY;
+          const distance = Math.hypot(dx, dy);
+          const influenceRadius = 210;
+          if (distance < influenceRadius) {
+            const force = (1 - distance / influenceRadius) * 900 * mouseForce;
+            const angle = distance > 0.001 ? Math.atan2(dy, dx) : particle.angle;
+            ax += Math.cos(angle) * force;
+            ay += Math.sin(angle) * force;
+          }
+        }
+
+        particle.vx += ax * delta;
+        particle.vy += ay * delta;
+        const speed = Math.hypot(particle.vx, particle.vy);
+        if (speed > 600) {
+          particle.vx = particle.vx / speed * 600;
+          particle.vy = particle.vy / speed * 600;
+        }
+        particle.x += particle.vx * delta;
+        particle.y += particle.vy * delta;
+
+        const x = particle.x;
+        const y = particle.y;
+        const size = particle.size * (1 + instrumentalLevel * 0.5 + instrumentalBeat * 1.2);
+
+        const glowSize = size * (5 + instrumentalLevel * 3 + instrumentalBeat * 5);
+        ctx.globalAlpha = 0.25 + instrumentalLevel * 0.2 + instrumentalBeat * 0.3;
+        ctx.drawImage(glowSprite, x - glowSize / 2, y - glowSize / 2, glowSize, glowSize);
+
+        ctx.globalAlpha = 0.55 + instrumentalLevel * 0.2 + instrumentalBeat * 0.2;
+        ctx.beginPath();
+        ctx.arc(x, y, size, 0, Math.PI * 2);
+        ctx.fillStyle = accentHex;
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      if (logo.complete && logo.naturalWidth) {
+        const logoWidth = Math.min(260, w * 0.34, h * 0.48);
+        const logoHeight = logoWidth * logo.naturalHeight / logo.naturalWidth;
+        ctx.save();
+        ctx.translate(centerX, centerY);
+        ctx.transform(1, tiltY, tiltX, 1, 0, 0);
+        ctx.translate(-centerX, -centerY);
+        ctx.globalAlpha = 0.88 + vocalLevel * 0.12;
+        ctx.shadowColor = accentHex;
+        ctx.shadowBlur = 14 + vocalLevel * 42 + vocalImpulse * 168;
+        ctx.drawImage(logo, centerX - logoWidth / 2, centerY - logoHeight / 2, logoWidth, logoHeight);
+        ctx.restore();
+      }
+
+      requestAnimationFrame(draw);
+    }
+
+    requestAnimationFrame(draw);
+  </script>
+</body>
+</html>
