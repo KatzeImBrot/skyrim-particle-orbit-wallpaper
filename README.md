@@ -26,7 +26,7 @@ A custom [Lively Wallpaper](https://www.rocksdanister.com/lively/) featuring an 
 ### Lively Wallpaper
 
 1. Install [Lively Wallpaper](https://www.rocksdanister.com/lively/).
-2. Download the files as a zip folder
+2. Download the files and compress them to a zip file
 3. In Lively, choose **Add Wallpaper**.
 4. Select the zip folder
 
